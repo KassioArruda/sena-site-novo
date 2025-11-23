@@ -1,0 +1,460 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Sena Detailer Pro - Financeiro</title>
+    
+    <!-- Tailwind CSS (Visual) -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    
+    <!-- React (Motor do App) -->
+    <script crossorigin src="https://unpkg.com/react@18/umd/react.development.js"></script>
+    <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.development.js"></script>
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+    
+    <!-- Correção: Prop Types (Necessário para Recharts) -->
+    <script src="https://unpkg.com/prop-types/prop-types.min.js"></script>
+    
+    <!-- Correção: Recharts Versão Estável -->
+    <script src="https://unpkg.com/recharts@2.10.3/umd/Recharts.js"></script>
+    
+    <!-- Ícones -->
+    <script src="https://unpkg.com/lucide@latest"></script>
+
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap');
+        body { font-family: 'Inter', sans-serif; background-color: #f8fafc; }
+        .login-bg { background: linear-gradient(135deg, #1e293b 0%, #0f172a 100%); }
+    </style>
+</head>
+<body>
+    <div id="root"></div>
+
+    <!-- Firebase Configuration (Banco de Dados do Google) -->
+    <script type="module">
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+        import { getAuth, signInAnonymously, signInWithCustomToken, onAuthStateChanged, signOut } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+        import { getFirestore, doc, addDoc, updateDoc, deleteDoc, onSnapshot, collection, query, where, orderBy, serverTimestamp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+
+        window.firebaseModules = {
+            initializeApp, getAuth, signInAnonymously, signInWithCustomToken, onAuthStateChanged, signOut,
+            getFirestore, doc, addDoc, updateDoc, deleteDoc, onSnapshot, collection, query, where, orderBy, serverTimestamp
+        };
+
+        // Configuração Padrão (Necessária para funcionar o banco na nuvem)
+        const appId = typeof __app_id !== 'undefined' ? __app_id : 'sena-detailer-app';
+        const firebaseConfig = typeof __firebase_config !== 'undefined' ? JSON.parse(__firebase_config) : {};
+        
+        if (firebaseConfig.apiKey) {
+            const app = initializeApp(firebaseConfig);
+            window.db = getFirestore(app);
+            window.auth = getAuth(app);
+            window.appId = appId;
+            
+            if (typeof __initial_auth_token !== 'undefined') {
+                signInWithCustomToken(window.auth, __initial_auth_token);
+            } else {
+                signInAnonymously(window.auth);
+            }
+        }
+        window.dispatchEvent(new Event('firebase-ready'));
+    </script>
+
+    <script type="text/babel">
+        const { useState, useEffect, useMemo } = React;
+        const { PieChart, Pie, Cell, BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer } = Recharts;
+
+        // --- CONSTANTES DO NEGÓCIO ---
+        const SERVICES_LIST = [
+            "Banho Rotativo", "Banho Detalhado", "Banho Técnico",
+            "Selagem Coating (Pacote Prata)", "Vitrificação (Pacote Ouro)", "Vitrificação (Pacote Diamante)",
+            "Polimento Comercial", "Polimento Técnico",
+            "Limpeza do Pião", "Limpeza de Corrente e Coroa",
+            "Restauração do Escapamento", "Aplicação de Verniz de Motor",
+            "Higienização de Capacete", "Vitrificação de Plásticos", "Vitrificação de Pintura",
+            "Revitalização de Motor", "Outro / Personalizado"
+        ];
+
+        const CATEGORIES = {
+            income: [
+                { id: 'services_rendered', label: 'Serviços Realizados', color: '#06b6d4' },
+                { id: 'sales', label: 'Venda de Produtos', color: '#22c55e' },
+                { id: 'other_inc', label: 'Outras Entradas', color: '#6366f1' }
+            ],
+            expense: [
+                { id: 'products_moto', label: 'Produtos pra Moto', color: '#0ea5e9' },
+                { id: 'employee', label: 'Funcionário', color: '#db2777' },
+                { id: 'rent', label: 'Aluguel', color: '#7c3aed' },
+                { id: 'supplies', label: 'Materiais Gerais', color: '#eab308' },
+                { id: 'transport', label: 'Transporte', color: '#ef4444' },
+                { id: 'food', label: 'Alimentação', color: '#f97316' },
+                { id: 'services', label: 'Serviços Tomados', color: '#84cc16' },
+                { id: 'maintenance', label: 'Manutenção Equip.', color: '#14b8a6' },
+                { id: 'tax', label: 'Impostos/Taxas', color: '#64748b' },
+                { id: 'other_exp', label: 'Outros', color: '#a855f7' }
+            ]
+        };
+
+        const PAYMENT_METHODS = ["Pix", "Dinheiro", "Cartão de Crédito", "Cartão de Débito", "Boleto"];
+
+        // --- COMPONENTES ---
+
+        // 1. TELA DE LOGIN
+        function LoginScreen({ onLogin }) {
+            const [user, setUser] = useState("");
+            const [pass, setPass] = useState("");
+            const [error, setError] = useState("");
+
+            const handleLogin = (e) => {
+                e.preventDefault();
+                if (user === "Aguiar" && pass === "sena123") {
+                    onLogin(true);
+                } else {
+                    setError("Credenciais inválidas.");
+                }
+            };
+
+            return (
+                <div className="min-h-screen flex items-center justify-center login-bg px-4">
+                    <div className="bg-white p-8 rounded-2xl shadow-2xl w-full max-w-md">
+                        <div className="text-center mb-8">
+                            <div className="bg-blue-100 w-16 h-16 rounded-full flex items-center justify-center mx-auto mb-4">
+                                <i data-lucide="lock" className="w-8 h-8 text-blue-600"></i>
+                            </div>
+                            <h1 className="text-2xl font-bold text-gray-800">Sena Detailer</h1>
+                            <p className="text-gray-500 text-sm">Acesso Restrito ao Financeiro</p>
+                        </div>
+                        <form onSubmit={handleLogin} className="space-y-4">
+                            <div>
+                                <label className="block text-sm font-medium text-gray-700 mb-1">Usuário</label>
+                                <input type="text" value={user} onChange={e => setUser(e.target.value)} className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 outline-none" />
+                            </div>
+                            <div>
+                                <label className="block text-sm font-medium text-gray-700 mb-1">Senha</label>
+                                <input type="password" value={pass} onChange={e => setPass(e.target.value)} className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 outline-none" />
+                            </div>
+                            {error && <p className="text-red-500 text-sm text-center">{error}</p>}
+                            <button type="submit" className="w-full bg-blue-600 hover:bg-blue-700 text-white font-bold py-3 rounded-lg transition-colors">
+                                Entrar no Sistema
+                            </button>
+                        </form>
+                    </div>
+                </div>
+            );
+        }
+
+        // 2. APP PRINCIPAL
+        function App() {
+            const [isLoggedIn, setIsLoggedIn] = useState(false);
+            const [transactions, setTransactions] = useState([]);
+            const [loading, setLoading] = useState(false); // Initially false until logged in
+            const [view, setView] = useState('dashboard'); // 'dashboard' or 'add'
+            
+            // State do Formulário
+            const [type, setType] = useState('income');
+            const [desc, setDesc] = useState('');
+            const [amount, setAmount] = useState('');
+            const [date, setDate] = useState(new Date().toISOString().split('T')[0]);
+            const [category, setCategory] = useState('');
+            const [payment, setPayment] = useState('Pix');
+            const [service, setService] = useState(SERVICES_LIST[0]);
+            const [customDesc, setCustomDesc] = useState('');
+
+            // Filtros
+            const [monthFilter, setMonthFilter] = useState(new Date().toISOString().slice(0, 7)); // YYYY-MM
+
+            // Efeito de Ícones
+            useEffect(() => {
+                if (window.lucide) window.lucide.createIcons();
+            });
+
+            // Firebase Listeners
+            useEffect(() => {
+                if (!isLoggedIn || !window.auth) return;
+                
+                setLoading(true);
+                const { collection, query, onSnapshot, orderBy } = window.firebaseModules;
+                
+                // Use a generic ID if auth isn't fully ready, but ideally utilize auth.uid
+                const userId = window.auth.currentUser ? window.auth.currentUser.uid : 'default_user';
+                const dbRef = collection(window.db, 'artifacts', window.appId, 'users', userId, 'sena_finance');
+                
+                // Query simples, filtraremos em memória para evitar problemas de index
+                const q = query(dbRef);
+
+                const unsubscribe = onSnapshot(q, (snapshot) => {
+                    const docs = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+                    // Ordenar por data (mais recente primeiro)
+                    docs.sort((a, b) => new Date(b.date) - new Date(a.date));
+                    setTransactions(docs);
+                    setLoading(false);
+                }, (err) => {
+                    console.error(err);
+                    setLoading(false);
+                });
+
+                return () => unsubscribe();
+            }, [isLoggedIn]);
+
+            // --- Lógica de Negócio ---
+
+            const handleSave = async (e) => {
+                e.preventDefault();
+                const { addDoc, collection, serverTimestamp } = window.firebaseModules;
+                const userId = window.auth.currentUser ? window.auth.currentUser.uid : 'default_user';
+                
+                let finalDescription = desc;
+                let finalCategory = category;
+
+                if (type === 'income') {
+                    finalDescription = service === "Outro / Personalizado" ? customDesc : service;
+                    // Auto select category for services if not set
+                    if (!finalCategory) finalCategory = 'services_rendered';
+                } else {
+                    if (!finalCategory) finalCategory = 'other_exp';
+                }
+
+                try {
+                    await addDoc(collection(window.db, 'artifacts', window.appId, 'users', userId, 'sena_finance'), {
+                        type,
+                        description: finalDescription,
+                        amount: parseFloat(amount),
+                        date,
+                        category: finalCategory,
+                        paymentMethod: payment,
+                        createdAt: serverTimestamp()
+                    });
+                    setView('dashboard');
+                    // Reset form
+                    setAmount(''); setCustomDesc('');
+                } catch (err) {
+                    alert("Erro ao salvar: " + err.message);
+                }
+            };
+
+            const handleDelete = async (id) => {
+                if (!confirm("Tem certeza que deseja excluir este lançamento?")) return;
+                const { deleteDoc, doc } = window.firebaseModules;
+                const userId = window.auth.currentUser ? window.auth.currentUser.uid : 'default_user';
+                await deleteDoc(doc(window.db, 'artifacts', window.appId, 'users', userId, 'sena_finance', id));
+            };
+
+            // --- Dados Filtrados ---
+            const filteredData = useMemo(() => {
+                if (monthFilter === 'all') return transactions;
+                return transactions.filter(t => t.date.startsWith(monthFilter));
+            }, [transactions, monthFilter]);
+
+            const totals = useMemo(() => {
+                return filteredData.reduce((acc, curr) => {
+                    if (curr.type === 'income') acc.inc += curr.amount;
+                    else acc.exp += curr.amount;
+                    return acc;
+                }, { inc: 0, exp: 0 });
+            }, [filteredData]);
+
+            // --- Render ---
+
+            if (!isLoggedIn) return <LoginScreen onLogin={setIsLoggedIn} />;
+
+            return (
+                <div className="min-h-screen pb-20 md:pb-0">
+                    {/* Header */}
+                    <header className="bg-slate-900 text-white p-4 sticky top-0 z-10 shadow-md">
+                        <div className="max-w-5xl mx-auto flex justify-between items-center">
+                            <div className="flex items-center gap-2">
+                                <div className="bg-blue-600 p-2 rounded-lg">
+                                    <i data-lucide="bike" className="w-6 h-6"></i>
+                                </div>
+                                <div>
+                                    <h1 className="font-bold text-lg leading-none">Sena Detailer</h1>
+                                    <span className="text-xs text-slate-400">Sistema Profissional</span>
+                                </div>
+                            </div>
+                            <button onClick={() => setIsLoggedIn(false)} className="text-slate-400 hover:text-white">
+                                <i data-lucide="log-out" className="w-5 h-5"></i>
+                            </button>
+                        </div>
+                    </header>
+
+                    <main className="max-w-5xl mx-auto p-4">
+                        
+                        {view === 'dashboard' && (
+                            <div className="space-y-6 animate-in fade-in">
+                                {/* Filtro e Botão Add */}
+                                <div className="flex justify-between items-center">
+                                    <input 
+                                        type="month" 
+                                        value={monthFilter} 
+                                        onChange={(e) => setMonthFilter(e.target.value)}
+                                        className="bg-white border border-gray-300 rounded-lg px-3 py-2 text-sm"
+                                    />
+                                    <button 
+                                        onClick={() => setView('add')}
+                                        className="bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 rounded-lg shadow-lg flex items-center gap-2 text-sm font-medium"
+                                    >
+                                        <i data-lucide="plus-circle" className="w-4 h-4"></i> Novo
+                                    </button>
+                                </div>
+
+                                {/* Cards de Resumo */}
+                                <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                                    <div className="bg-green-50 border border-green-100 p-4 rounded-xl">
+                                        <span className="text-green-600 text-xs font-bold uppercase">Entradas</span>
+                                        <div className="text-2xl font-bold text-green-700 mt-1">
+                                            {totals.inc.toLocaleString('pt-BR', {style: 'currency', currency: 'BRL'})}
+                                        </div>
+                                    </div>
+                                    <div className="bg-red-50 border border-red-100 p-4 rounded-xl">
+                                        <span className="text-red-600 text-xs font-bold uppercase">Saídas</span>
+                                        <div className="text-2xl font-bold text-red-700 mt-1">
+                                            {totals.exp.toLocaleString('pt-BR', {style: 'currency', currency: 'BRL'})}
+                                        </div>
+                                    </div>
+                                    <div className={`p-4 rounded-xl border ${totals.inc - totals.exp >= 0 ? 'bg-blue-50 border-blue-100' : 'bg-orange-50 border-orange-100'}`}>
+                                        <span className="text-gray-600 text-xs font-bold uppercase">Saldo Líquido</span>
+                                        <div className={`text-2xl font-bold mt-1 ${totals.inc - totals.exp >= 0 ? 'text-blue-700' : 'text-orange-700'}`}>
+                                            {(totals.inc - totals.exp).toLocaleString('pt-BR', {style: 'currency', currency: 'BRL'})}
+                                        </div>
+                                    </div>
+                                </div>
+
+                                {/* Lista de Transações */}
+                                <div className="bg-white rounded-xl shadow-sm border border-gray-200 overflow-hidden">
+                                    <div className="p-4 border-b border-gray-100 bg-gray-50">
+                                        <h3 className="font-semibold text-gray-700">Extrato do Período</h3>
+                                    </div>
+                                    <div className="divide-y divide-gray-100 max-h-[500px] overflow-y-auto">
+                                        {filteredData.length === 0 ? (
+                                            <div className="p-8 text-center text-gray-400 text-sm">Nenhum lançamento encontrado.</div>
+                                        ) : filteredData.map(t => {
+                                            const catList = t.type === 'income' ? CATEGORIES.income : CATEGORIES.expense;
+                                            const catObj = catList.find(c => c.id === t.category) || { label: 'Outros', color: '#999' };
+                                            
+                                            return (
+                                                <div key={t.id} className="p-4 hover:bg-gray-50 flex justify-between items-center group">
+                                                    <div className="flex items-center gap-3">
+                                                        <div className={`w-10 h-10 rounded-full flex items-center justify-center ${t.type === 'income' ? 'bg-green-100 text-green-600' : 'bg-red-100 text-red-600'}`}>
+                                                            <i data-lucide={t.type === 'income' ? 'arrow-down-left' : 'arrow-up-right'} className="w-5 h-5"></i>
+                                                        </div>
+                                                        <div>
+                                                            <p className="font-medium text-gray-800">{t.description}</p>
+                                                            <div className="flex gap-2 text-xs text-gray-500 mt-0.5">
+                                                                <span style={{color: catObj.color}}>{catObj.label}</span>
+                                                                <span>•</span>
+                                                                <span>{t.paymentMethod}</span>
+                                                                <span>•</span>
+                                                                <span>{new Date(t.date).toLocaleDateString('pt-BR')}</span>
+                                                            </div>
+                                                        </div>
+                                                    </div>
+                                                    <div className="text-right">
+                                                        <p className={`font-bold ${t.type === 'income' ? 'text-green-600' : 'text-red-600'}`}>
+                                                            {t.type === 'expense' && '- '}{t.amount.toLocaleString('pt-BR', {style: 'currency', currency: 'BRL'})}
+                                                        </p>
+                                                        {/* BOTÃO DE EXCLUIR SEMPRE VISÍVEL E CLICÁVEL */}
+                                                        <button 
+                                                            onClick={() => handleDelete(t.id)} 
+                                                            className="mt-2 p-2 text-gray-400 hover:text-red-500 hover:bg-red-50 rounded-full transition-all"
+                                                            title="Excluir Lançamento"
+                                                        >
+                                                            <i data-lucide="trash-2" className="w-4 h-4"></i>
+                                                        </button>
+                                                    </div>
+                                                </div>
+                                            )
+                                        })}
+                                    </div>
+                                </div>
+                            </div>
+                        )}
+
+                        {/* Tela de Adicionar */}
+                        {view === 'add' && (
+                            <div className="bg-white rounded-2xl shadow-lg max-w-lg mx-auto overflow-hidden animate-in zoom-in-95">
+                                <div className="p-4 border-b border-gray-100 flex justify-between items-center bg-gray-50">
+                                    <h3 className="font-bold text-gray-800">Novo Lançamento</h3>
+                                    <button onClick={() => setView('dashboard')} className="text-gray-400 hover:text-gray-600">
+                                        <i data-lucide="x" className="w-6 h-6"></i>
+                                    </button>
+                                </div>
+                                <form onSubmit={handleSave} className="p-6 space-y-5">
+                                    
+                                    {/* Tipo */}
+                                    <div className="grid grid-cols-2 gap-4 p-1 bg-gray-100 rounded-lg">
+                                        <button type="button" onClick={() => setType('income')} className={`py-2 rounded-md text-sm font-medium transition-all ${type === 'income' ? 'bg-white text-green-600 shadow-sm' : 'text-gray-500 hover:text-gray-700'}`}>Receita (Entrada)</button>
+                                        <button type="button" onClick={() => setType('expense')} className={`py-2 rounded-md text-sm font-medium transition-all ${type === 'expense' ? 'bg-white text-red-600 shadow-sm' : 'text-gray-500 hover:text-gray-700'}`}>Despesa (Saída)</button>
+                                    </div>
+
+                                    {/* Campos Dinâmicos */}
+                                    {type === 'income' ? (
+                                        <div>
+                                            <label className="block text-sm font-medium text-gray-700 mb-1">Serviço Realizado</label>
+                                            <select value={service} onChange={e => setService(e.target.value)} className="w-full p-2 border border-gray-300 rounded-lg bg-white outline-none focus:ring-2 focus:ring-blue-500">
+                                                {SERVICES_LIST.map(s => <option key={s} value={s}>{s}</option>)}
+                                            </select>
+                                            {service === "Outro / Personalizado" && (
+                                                <input type="text" placeholder="Descreva o serviço..." value={customDesc} onChange={e => setCustomDesc(e.target.value)} className="mt-2 w-full p-2 border border-gray-300 rounded-lg" required />
+                                            )}
+                                        </div>
+                                    ) : (
+                                        <div>
+                                            <label className="block text-sm font-medium text-gray-700 mb-1">Descrição da Despesa</label>
+                                            <input type="text" placeholder="Ex: Aluguel, Material..." value={desc} onChange={e => setDesc(e.target.value)} className="w-full p-2 border border-gray-300 rounded-lg outline-none focus:ring-2 focus:ring-blue-500" required />
+                                        </div>
+                                    )}
+
+                                    <div className="grid grid-cols-2 gap-4">
+                                        <div>
+                                            <label className="block text-sm font-medium text-gray-700 mb-1">Valor (R$)</label>
+                                            <input type="number" step="0.01" placeholder="0,00" value={amount} onChange={e => setAmount(e.target.value)} className="w-full p-2 border border-gray-300 rounded-lg outline-none focus:ring-2 focus:ring-blue-500" required />
+                                        </div>
+                                        <div>
+                                            <label className="block text-sm font-medium text-gray-700 mb-1">Data</label>
+                                            <input type="date" value={date} onChange={e => setDate(e.target.value)} className="w-full p-2 border border-gray-300 rounded-lg outline-none focus:ring-2 focus:ring-blue-500" required />
+                                        </div>
+                                    </div>
+
+                                    <div>
+                                        <label className="block text-sm font-medium text-gray-700 mb-1">Categoria</label>
+                                        <select value={category} onChange={e => setCategory(e.target.value)} className="w-full p-2 border border-gray-300 rounded-lg bg-white outline-none focus:ring-2 focus:ring-blue-500">
+                                            <option value="">Selecione...</option>
+                                            {(type === 'income' ? CATEGORIES.income : CATEGORIES.expense).map(c => (
+                                                <option key={c.id} value={c.id}>{c.label}</option>
+                                            ))}
+                                        </select>
+                                    </div>
+
+                                    <div>
+                                        <label className="block text-sm font-medium text-gray-700 mb-1">Forma de Pagamento</label>
+                                        <div className="flex flex-wrap gap-2">
+                                            {PAYMENT_METHODS.map(pm => (
+                                                <button 
+                                                    key={pm} 
+                                                    type="button" 
+                                                    onClick={() => setPayment(pm)}
+                                                    className={`text-xs px-3 py-1.5 rounded-full border transition-colors ${payment === pm ? 'bg-slate-800 text-white border-slate-800' : 'bg-white text-gray-600 border-gray-200 hover:border-gray-400'}`}
+                                                >
+                                                    {pm}
+                                                </button>
+                                            ))}
+                                        </div>
+                                    </div>
+
+                                    <button type="submit" className="w-full bg-blue-600 hover:bg-blue-700 text-white font-bold py-3 rounded-lg shadow-lg shadow-blue-600/20 transition-transform active:scale-95">
+                                        Confirmar Lançamento
+                                    </button>
+                                </form>
+                            </div>
+                        )}
+                    </main>
+                </div>
+            );
+        }
+
+        const root = ReactDOM.createRoot(document.getElementById('root'));
+        root.render(<App />);
+    </script>
+</body>
+</html>
